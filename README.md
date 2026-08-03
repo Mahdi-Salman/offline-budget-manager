@@ -158,47 +158,61 @@ These permissions are only used for reading bank transaction messages locally.
 
 ---
 
-## Installation
+## 📦 Download
 
-Clone the repository
+Download the latest Android APK from the **Releases** page.
+
+➡️ **[Download the latest APK](https://github.com/Mahdi-Salman/offline-budget-manager/releases/latest)**
+
+After downloading:
+
+1. Enable **Install unknown apps** if Android asks.
+2. Install the APK.
+3. Grant the required SMS permissions.
+4. Start tracking your expenses.
+
+---
+
+## 👨‍💻 Build from Source
+
+Clone the repository:
 
 ```bash
 git clone https://github.com/<username>/<repository>.git
 ```
 
-Install dependencies
+Install dependencies:
 
 ```bash
 npm install
 ```
 
-Run development server
+Run the development server:
 
 ```bash
 npm run dev
 ```
 
-Build
+Build the web application:
 
 ```bash
 npm run build
 ```
 
-Generate Android project
+Generate the Android project:
 
 ```bash
 npx cap sync
 ```
 
-Open Android Studio
+Open Android Studio:
 
 ```bash
 npx cap open android
 ```
 
 Build the APK from Android Studio.
-
----
+```
 
 ## Architecture
 
