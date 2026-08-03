@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Kharjineh</string>
+    <string name="title_activity_main">Kharjineh</string>
+    <string name="package_name">com.mahdi.kharjineh</string>
+    <string name="custom_url_scheme">com.mahdi.kharjineh</string>
+</resources>
