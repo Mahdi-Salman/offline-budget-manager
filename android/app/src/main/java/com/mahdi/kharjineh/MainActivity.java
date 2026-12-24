@@ -3,11 +3,11 @@ package com.mahdi.kharjineh;
 import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;
 
-// MainActivity Configuration
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
+        // در Capacitor باید پلاگین‌های سفارشی پیش از super.onCreate ثبت شوند
         registerPlugin(SmsInboxPlugin.class);
+        super.onCreate(savedInstanceState);
     }
 }

@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.telephony.SmsMessage;
 
@@ -20,7 +21,9 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
-// SmsInboxPlugin Implementation
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 @CapacitorPlugin(
     name = "SmsInbox",
     permissions = {
@@ -37,48 +40,79 @@ public class SmsInboxPlugin extends Plugin {
 
     private BroadcastReceiver smsReceiver;
 
-    // BroadcastReceiver Setup
     @Override
     public void load() {
         smsReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                if ("android.provider.Telephony.SMS_RECEIVED".equals(intent.getAction())) {
-                    Bundle bundle = intent.getExtras();
-                    if (bundle != null) {
-                        Object[] pdus = (Object[]) bundle.get("pdus");
-                        String format = bundle.getString("format");
-                        if (pdus != null) {
-                            for (Object pdu : pdus) {
-                                SmsMessage message;
-                                if (android.os.Build.VERSION.SDK_INT >= 23) {
-                                    message = SmsMessage.createFromPdu((byte[]) pdu, format);
-                                } else {
-                                    message = SmsMessage.createFromPdu((byte[]) pdu);
-                                }
-                                JSObject sms = new JSObject();
-                                sms.put("address", message.getOriginatingAddress());
-                                sms.put("body", message.getMessageBody());
-                                sms.put("date", message.getTimestampMillis());
-                                notifyListeners("smsReceived", sms);
-                            }
-                        }
+                if (!"android.provider.Telephony.SMS_RECEIVED".equals(intent.getAction())) {
+                    return;
+                }
+                Bundle bundle = intent.getExtras();
+                if (bundle == null) return;
+
+                Object[] pdus = (Object[]) bundle.get("pdus");
+                String format = bundle.getString("format");
+                if (pdus == null || pdus.length == 0) return;
+
+                // تجمیع پیامک‌های چندبخشی (Multipart) بر اساس فرستنده
+                Map<String, StringBuilder> bodies = new LinkedHashMap<>();
+                Map<String, Long> timestamps = new LinkedHashMap<>();
+
+                for (Object pdu : pdus) {
+                    SmsMessage message;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        message = SmsMessage.createFromPdu((byte[]) pdu, format);
+                    } else {
+                        message = SmsMessage.createFromPdu((byte[]) pdu);
                     }
+                    if (message == null) continue;
+
+                    String sender = message.getOriginatingAddress();
+                    if (sender == null) sender = "";
+                    String body = message.getMessageBody();
+                    if (body == null) body = "";
+
+                    StringBuilder sb = bodies.get(sender);
+                    if (sb == null) {
+                        sb = new StringBuilder();
+                        bodies.put(sender, sb);
+                        timestamps.put(sender, message.getTimestampMillis());
+                    }
+                    sb.append(body);
+                }
+
+                for (Map.Entry<String, StringBuilder> entry : bodies.entrySet()) {
+                    JSObject sms = new JSObject();
+                    sms.put("address", entry.getKey());
+                    sms.put("body", entry.getValue().toString());
+                    sms.put("date", timestamps.get(entry.getKey()));
+                    notifyListeners("smsReceived", sms);
                 }
             }
         };
-        getContext().registerReceiver(smsReceiver, new IntentFilter("android.provider.Telephony.SMS_RECEIVED"));
+
+        IntentFilter filter = new IntentFilter("android.provider.Telephony.SMS_RECEIVED");
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            getContext().registerReceiver(smsReceiver, filter, Context.RECEIVER_EXPORTED);
+        } else {
+            getContext().registerReceiver(smsReceiver, filter);
+        }
     }
 
     @Override
     protected void handleOnDestroy() {
         super.handleOnDestroy();
         if (smsReceiver != null) {
-            getContext().unregisterReceiver(smsReceiver);
+            try {
+                getContext().unregisterReceiver(smsReceiver);
+            } catch (IllegalArgumentException ignored) {
+                // گیرنده قبلاً لغو ثبت شده است
+            }
+            smsReceiver = null;
         }
     }
 
-    // Inbox Reader
     @PluginMethod
     public void getSmsList(PluginCall call) {
         if (getPermissionState("sms") != PermissionState.GRANTED) {
@@ -100,31 +134,44 @@ public class SmsInboxPlugin extends Plugin {
     private void readSms(PluginCall call) {
         JSObject filter = call.getObject("filter", new JSObject());
         int maxCount = filter.getInteger("maxCount", 300);
+        long sinceTs = filter.has("sinceTs") && !filter.isNull("sinceTs")
+                ? filter.getLong("sinceTs")
+                : 0L;
+
+        String selection = sinceTs > 0 ? "date >= ?" : null;
+        String[] selectionArgs = sinceTs > 0 ? new String[]{String.valueOf(sinceTs)} : null;
 
         JSArray smsList = new JSArray();
         Cursor cursor = getContext().getContentResolver().query(
                 Uri.parse("content://sms/inbox"),
                 new String[]{"address", "body", "date"},
-                null,
-                null,
+                selection,
+                selectionArgs,
                 "date DESC"
         );
 
         if (cursor != null) {
-            int count = 0;
-            int indexAddress = cursor.getColumnIndex("address");
-            int indexBody = cursor.getColumnIndex("body");
-            int indexDate = cursor.getColumnIndex("date");
+            try {
+                int count = 0;
+                int indexAddress = cursor.getColumnIndex("address");
+                int indexBody = cursor.getColumnIndex("body");
+                int indexDate = cursor.getColumnIndex("date");
 
-            while (cursor.moveToNext() && count < maxCount) {
-                JSObject sms = new JSObject();
-                sms.put("address", cursor.getString(indexAddress));
-                sms.put("body", cursor.getString(indexBody));
-                sms.put("date", cursor.getLong(indexDate));
-                smsList.put(sms);
-                count++;
+                while (cursor.moveToNext() && count < maxCount) {
+                    String address = indexAddress >= 0 ? cursor.getString(indexAddress) : "";
+                    String body = indexBody >= 0 ? cursor.getString(indexBody) : "";
+                    long date = indexDate >= 0 ? cursor.getLong(indexDate) : 0L;
+
+                    JSObject sms = new JSObject();
+                    sms.put("address", address != null ? address : "");
+                    sms.put("body", body != null ? body : "");
+                    sms.put("date", date);
+                    smsList.put(sms);
+                    count++;
+                }
+            } finally {
+                cursor.close();
             }
-            cursor.close();
         }
 
         JSObject ret = new JSObject();

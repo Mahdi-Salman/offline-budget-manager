@@ -2,7 +2,6 @@
  * پل خواندن پیامک.
  * روی وب هیچ دسترسی‌ای وجود ندارد و همه‌چیز به حالت «ورود دستی» برمی‌گردد.
  * داخل APK اندروید (Capacitor) پلاگین SmsInbox صدا زده می‌شود.
- * راهنمای بیلد: ANDROID.md
  */
 
 export interface RawSms {
@@ -14,7 +13,9 @@ export interface RawSms {
 interface SmsPlugin {
   checkPermissions?: () => Promise<{ sms: string }>;
   requestPermissions?: () => Promise<{ sms: string }>;
-  getSmsList?: (options: { filter?: { maxCount?: number } }) => Promise<{ smsList: RawSms[] }>;
+  getSmsList?: (options: {
+    filter?: { maxCount?: number; sinceTs?: number };
+  }) => Promise<{ smsList: RawSms[] }>;
   addListener?: (
     event: string,
     cb: (sms: RawSms) => void,
@@ -32,6 +33,13 @@ export function isNativeSmsAvailable() {
   return getPlugin() !== null;
 }
 
+export async function checkSmsPermission(): Promise<boolean> {
+  const plugin = getPlugin();
+  if (!plugin?.checkPermissions) return false;
+  const res = await plugin.checkPermissions();
+  return res.sms === "granted";
+}
+
 export async function requestSmsPermission(): Promise<boolean> {
   const plugin = getPlugin();
   if (!plugin?.requestPermissions) return false;
@@ -39,10 +47,15 @@ export async function requestSmsPermission(): Promise<boolean> {
   return res.sms === "granted";
 }
 
-export async function readInbox(maxCount = 300): Promise<RawSms[]> {
+export async function readInbox(options?: { maxCount?: number; sinceTs?: number }): Promise<RawSms[]> {
   const plugin = getPlugin();
   if (!plugin?.getSmsList) return [];
-  const res = await plugin.getSmsList({ filter: { maxCount } });
+  const res = await plugin.getSmsList({
+    filter: {
+      maxCount: options?.maxCount ?? 300,
+      ...(options?.sinceTs ? { sinceTs: options.sinceTs } : {}),
+    },
+  });
   return res.smsList ?? [];
 }
 
