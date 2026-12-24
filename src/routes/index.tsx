@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, Plus } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, MessageSquareText, Plus, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Onboarding } from "@/components/Onboarding";
 import { PageHeader } from "@/components/PageHeader";
@@ -10,8 +10,14 @@ import { AddTransactionDialog } from "@/components/AddTransactionDialog";
 import { CategorizeDialog } from "@/components/CategorizeDialog";
 import { SmsSyncCard } from "@/components/SmsSyncCard";
 import { useStore } from "@/lib/store";
-import { formatAmount } from "@/lib/money";
-import { currentJalaliMonthKey, jalaliMonthLabel, jalaliMonthRange } from "@/lib/jalali";
+import { computeAccountBalances, computeTotalBalance } from "@/lib/balances";
+import { formatAmount, toPersianDigits } from "@/lib/money";
+import {
+  currentJalaliMonthKey,
+  formatJalaliDateTime,
+  jalaliMonthLabel,
+  jalaliMonthRange,
+} from "@/lib/jalali";
 import type { Transaction } from "@/lib/types";
 
 export const Route = createFileRoute("/")({
@@ -20,12 +26,12 @@ export const Route = createFileRoute("/")({
       { title: "خرجینه — خانه" },
       {
         name: "description",
-        content: "خلاصه خرج و درآمد این ماه، تراکنش‌های دسته‌بندی‌نشده و ثبت سریع تراکنش.",
+        content: "خلاصه خرج و درآمد این ماه، موجودی حساب‌ها، تراکنش‌های دسته‌بندی‌نشده و ثبت سریع.",
       },
       { property: "og:title", content: "خرجینه — مدیریت خرج از روی پیامک بانک" },
       {
         property: "og:description",
-        content: "پیامک بانک را می‌خواند، دسته‌بندی می‌کند و نمودار خرج می‌سازد.",
+        content: "پیامک بانک را می‌خواند، موجودی را نگه می‌دارد، دسته‌بندی می‌کند و نمودار می‌سازد.",
       },
     ],
   }),
@@ -35,6 +41,8 @@ export const Route = createFileRoute("/")({
 function Index() {
   const { data, ready } = useStore();
   const [active, setActive] = useState<Transaction | null>(null);
+  const [queue, setQueue] = useState<Transaction[] | null>(null);
+  const [queueIndex, setQueueIndex] = useState(0);
   const unit = data.settings.displayUnit;
   const monthKey = currentJalaliMonthKey();
 
@@ -45,11 +53,14 @@ function Index() {
       .filter((t) => t.kind === "expense")
       .reduce((s, t) => s + t.amount, 0);
     const income = inMonth.filter((t) => t.kind === "income").reduce((s, t) => s + t.amount, 0);
-    return { expense, income, count: inMonth.length };
+    return { expense, income, net: income - expense, count: inMonth.length };
   }, [data.transactions, monthKey]);
 
-  const uncategorized = useMemo(
-    () => data.transactions.filter((t) => !t.categoryId).slice(0, 6),
+  const allUncategorized = useMemo(
+    () =>
+      [...data.transactions]
+        .filter((t) => !t.categoryId)
+        .sort((a, b) => b.ts - a.ts),
     [data.transactions],
   );
 
@@ -58,22 +69,20 @@ function Index() {
     [data.transactions],
   );
 
-  const balances = useMemo(() => {
-    const map = new Map<string, { name: string; balance: number; ts: number }>();
-    for (const t of data.transactions) {
-      if (t.balance === undefined || !t.bankName) continue;
-      const key = t.account ? `${t.bankName}-${t.account}` : t.bankName;
-      const prev = map.get(key);
-      if (!prev || t.ts > prev.ts) map.set(key, { name: t.bankName, balance: t.balance, ts: t.ts });
-    }
-    return [...map.values()];
-  }, [data.transactions]);
+  const balances = useMemo(() => computeAccountBalances(data.transactions), [data.transactions]);
+  const totalBalance = useMemo(() => computeTotalBalance(balances), [balances]);
+
+  const startQueue = (items: Transaction[]) => {
+    if (items.length === 0) return;
+    setQueue(items);
+    setQueueIndex(0);
+  };
 
   if (!ready) return <div className="p-6 text-sm text-muted-foreground">در حال بارگذاری…</div>;
   if (!data.settings.onboarded) return <Onboarding />;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 pb-6">
       <PageHeader
         title="خرجینه"
         subtitle={jalaliMonthLabel(monthKey)}
@@ -88,6 +97,42 @@ function Index() {
           />
         }
       />
+
+      {balances.length > 0 ? (
+        <section className="mx-4 rounded-2xl border border-border bg-card p-4">
+          <div className="flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Wallet className="size-4 text-primary" />
+              مجموع موجودی حساب‌ها
+            </span>
+            <span className="text-[10px] text-muted-foreground">
+              {toPersianDigits(balances.length)} حساب
+            </span>
+          </div>
+          <div className="num mt-2 text-2xl font-extrabold">
+            {formatAmount(totalBalance, unit)}
+          </div>
+          <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+            {balances.map((b) => (
+              <div
+                key={b.key}
+                className="min-w-44 shrink-0 rounded-xl border border-border bg-secondary/40 p-2.5"
+              >
+                <div className="truncate text-xs font-medium">{b.bankName}</div>
+                {b.account ? (
+                  <div dir="ltr" className="num truncate text-[10px] text-muted-foreground">
+                    {b.account}
+                  </div>
+                ) : null}
+                <div className="num mt-1 text-sm font-bold">{formatAmount(b.balance, unit)}</div>
+                <div className="num mt-0.5 text-[10px] text-muted-foreground">
+                  {formatJalaliDateTime(b.ts)}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       <div className="grid grid-cols-2 gap-3 px-4">
         <div className="rounded-2xl border border-border bg-card p-4">
@@ -116,34 +161,41 @@ function Index() {
         </div>
       </div>
 
-      <div className="px-4">
-        <SmsSyncCard />
-      </div>
-
-      {balances.length > 0 ? (
-        <section className="space-y-2 px-4">
-          <h2 className="text-sm font-bold">آخرین مانده حساب‌ها</h2>
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {balances.map((b) => (
-              <div
-                key={b.name + b.ts}
-                className="min-w-40 shrink-0 rounded-2xl border border-border bg-card p-3"
-              >
-                <div className="text-xs text-muted-foreground">{b.name}</div>
-                <div className="num mt-1 text-sm font-bold">{formatAmount(b.balance, unit)}</div>
-              </div>
-            ))}
-          </div>
-        </section>
+      {stats.count > 0 ? (
+        <div className="mx-4 flex items-center justify-between rounded-xl bg-secondary/40 px-3.5 py-2 text-xs">
+          <span className="text-muted-foreground">تراز این ماه (واریز − خرج)</span>
+          <span
+            className={`num font-bold ${stats.net >= 0 ? "text-success" : "text-destructive"}`}
+          >
+            {stats.net >= 0 ? "+" : "−"} {formatAmount(Math.abs(stats.net), unit)}
+          </span>
+        </div>
       ) : null}
 
-      {uncategorized.length > 0 ? (
+      <div className="px-4">
+        <SmsSyncCard onSynced={(added) => startQueue(added)} />
+      </div>
+
+      {allUncategorized.length > 0 ? (
         <section className="space-y-2 px-4">
-          <h2 className="text-sm font-bold text-primary">
-            منتظر دسته‌بندی ({uncategorized.length})
-          </h2>
+          <div className="flex items-center justify-between rounded-2xl border border-primary/30 bg-primary/5 p-3">
+            <div className="flex items-center gap-2.5">
+              <MessageSquareText className="size-5 shrink-0 text-primary" />
+              <div>
+                <div className="text-xs font-bold text-primary">
+                  {toPersianDigits(allUncategorized.length)} تراکنش منتظر توضیح توست
+                </div>
+                <div className="text-[11px] text-muted-foreground">
+                  بگو هر کدام برای چی بوده تا نمودارها دقیق شود
+                </div>
+              </div>
+            </div>
+            <Button size="sm" onClick={() => startQueue(allUncategorized)}>
+              شروع
+            </Button>
+          </div>
           <div className="space-y-2">
-            {uncategorized.map((t) => (
+            {allUncategorized.slice(0, 5).map((t) => (
               <TransactionRow key={t.id} tx={t} onClick={setActive} />
             ))}
           </div>
@@ -170,7 +222,19 @@ function Index() {
         )}
       </section>
 
-      <CategorizeDialog tx={active} onOpenChange={(o) => !o && setActive(null)} />
+      <CategorizeDialog
+        tx={queue ? null : active}
+        queue={queue ?? undefined}
+        queueIndex={queueIndex}
+        onNext={() => setQueueIndex((i) => i + 1)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setActive(null);
+            setQueue(null);
+            setQueueIndex(0);
+          }
+        }}
+      />
     </div>
   );
 }

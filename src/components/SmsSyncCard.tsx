@@ -2,14 +2,23 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { RefreshCw, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { isNativeSmsAvailable, onSmsReceived, readInbox, requestSmsPermission } from "@/lib/sms-bridge";
+import {
+  isNativeSmsAvailable,
+  onSmsReceived,
+  readInbox,
+  requestSmsPermission,
+} from "@/lib/sms-bridge";
 import { useSmsImport } from "@/lib/import";
+import { useStore } from "@/lib/store";
+import { toPersianDigits } from "@/lib/money";
+import type { Transaction } from "@/lib/types";
 
 /** فقط داخل APK اندروید فعال است؛ روی وب پیام راهنما نشان می‌دهد. */
-export function SmsSyncCard() {
+export function SmsSyncCard({ onSynced }: { onSynced?: (added: Transaction[]) => void }) {
   const [native, setNative] = useState(false);
   const [busy, setBusy] = useState(false);
-  const importSms = useSmsImport();
+  const smsImport = useSmsImport();
+  const { updateSettings } = useStore();
 
   useEffect(() => {
     setNative(isNativeSmsAvailable());
@@ -19,13 +28,16 @@ export function SmsSyncCard() {
     if (!native) return;
     let cleanup: (() => void) | undefined;
     void onSmsReceived((sms) => {
-      const res = importSms(sms.body, sms.address);
-      if (res.status === "added") toast.info("تراکنش جدید ثبت شد — دسته‌بندی‌اش کن");
+      const res = smsImport.importOne(sms.body, sms.address, sms.date);
+      if (res.status === "added" && res.transaction) {
+        toast.info("تراکنش جدید ثبت شد — دسته‌بندی‌اش کن");
+        onSynced?.([res.transaction]);
+      }
     }).then((fn) => {
       cleanup = fn;
     });
     return () => cleanup?.();
-  }, [native, importSms]);
+  }, [native, smsImport, onSynced]);
 
   const sync = async () => {
     setBusy(true);
@@ -35,12 +47,20 @@ export function SmsSyncCard() {
         toast.error("دسترسی به پیامک داده نشد");
         return;
       }
-      const list = await readInbox();
-      let added = 0;
-      for (const sms of list) {
-        if (importSms(sms.body, sms.address).status === "added") added += 1;
+      const list = await readInbox({ maxCount: 400 });
+      const { added, duplicates } = smsImport.importBatch(list);
+      updateSettings({ lastSmsSyncAt: Date.now() });
+
+      if (added.length > 0) {
+        toast.success(
+          `${toPersianDigits(added.length)} تراکنش جدید خوانده شد${
+            duplicates > 0 ? ` (${toPersianDigits(duplicates)} تکراری رد شد)` : ""
+          }`,
+        );
+        onSynced?.(added);
+      } else {
+        toast.success("تراکنش جدیدی پیدا نشد");
       }
-      toast.success(added ? `${added} تراکنش جدید خوانده شد` : "تراکنش جدیدی پیدا نشد");
     } catch {
       toast.error("خواندن پیامک‌ها ناموفق بود");
     } finally {
