@@ -24,7 +24,7 @@ export function SmsSyncCard({ onSynced }: { onSynced?: (added: Transaction[]) =>
   const [native, setNative] = useState(false);
   const [busy, setBusy] = useState(false);
   const smsImport = useSmsImport();
-  const { updateSettings } = useStore();
+  const { ready, updateSettings } = useStore();
 
   useEffect(() => {
     setNative(isNativeSmsAvailable());
@@ -33,21 +33,23 @@ export function SmsSyncCard({ onSynced }: { onSynced?: (added: Transaction[]) =>
   const drainPending = useCallback(async () => {
     if (!isNativeSmsAvailable()) return;
     const { smsList, openPrompt } = await consumePendingSms();
-    if (smsList.length === 0) return;
+    if (smsList.length === 0 && !openPrompt) return;
 
-    const { added } = smsImport.importBatch(smsList);
+    const { added, existingUncategorized } = smsImport.importBatch(smsList);
     if (added.length > 0) {
       updateSettings({ lastSmsSyncAt: Date.now() });
       toast.info(`${toPersianDigits(added.length)} تراکنش جدید از پیامک ثبت شد`);
-      if (openPrompt || added.length > 0) {
-        onSynced?.(added);
-      }
+    }
+
+    const toPrompt = [...added, ...existingUncategorized];
+    if (toPrompt.length > 0) {
+      onSynced?.(toPrompt);
     }
   }, [smsImport, updateSettings, onSynced]);
 
-  // درخواست مجوز نوتیفیکیشن + برداشتن پیامک‌های رسیده در پس‌زمینه
+  // درخواست مجوز نوتیفیکیشن + برداشتن پیامک‌های رسیده در پس‌زمینه (فقط پس از بارگذاری localStorage)
   useEffect(() => {
-    if (!native) return;
+    if (!native || !ready) return;
     void requestNotificationPermission();
     void drainPending();
 
@@ -58,7 +60,7 @@ export function SmsSyncCard({ onSynced }: { onSynced?: (added: Transaction[]) =>
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [native, drainPending]);
+  }, [native, ready, drainPending]);
 
   // گوش دادن زنده وقتی اپ باز است
   useEffect(() => {

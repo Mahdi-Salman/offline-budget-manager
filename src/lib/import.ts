@@ -10,6 +10,8 @@ export interface ImportResult {
 
 export interface BatchImportResult {
   added: Transaction[];
+  /** تراکنش‌هایی که قبلاً ثبت شده بودند اما الان هم در لیست پیامک بودند (برای باز کردن دقیق همان id) */
+  existingUncategorized: Transaction[];
   duplicates: number;
   skipped: number;
   belowThreshold: number;
@@ -60,10 +62,13 @@ export function useSmsImport() {
 
   const importBatch = useCallback(
     (items: { body: string; address?: string; date?: number }[]): BatchImportResult => {
-      const seenHashes = new Set<string>(
-        data.transactions.map((t) => t.smsHash).filter((h): h is string => Boolean(h)),
-      );
+      const byHash = new Map<string, Transaction>();
+      for (const t of data.transactions) {
+        if (t.smsHash) byHash.set(t.smsHash, t);
+      }
+      const seenHashes = new Set<string>(byHash.keys());
       const pending: Omit<Transaction, "id" | "createdAt">[] = [];
+      const existingUncategorized: Transaction[] = [];
       let duplicates = 0;
       let skipped = 0;
       let belowThreshold = 0;
@@ -77,6 +82,10 @@ export function useSmsImport() {
         const hash = smsHash(clean);
         if (seenHashes.has(hash)) {
           duplicates += 1;
+          const prev = byHash.get(hash);
+          if (prev && !prev.categoryId && !existingUncategorized.some((x) => x.id === prev.id)) {
+            existingUncategorized.push(prev);
+          }
           continue;
         }
 
@@ -110,7 +119,7 @@ export function useSmsImport() {
       }
 
       const added = addTransactionsBatch(pending);
-      return { added, duplicates, skipped, belowThreshold };
+      return { added, existingUncategorized, duplicates, skipped, belowThreshold };
     },
     [data.banks, data.transactions, minAmount, addTransactionsBatch],
   );

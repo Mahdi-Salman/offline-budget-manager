@@ -59,6 +59,8 @@ export function CategorizeDialog({
     setSelected(tx.categoryId ?? suggested);
     setNote(tx.note ?? "");
     setShowRaw(false);
+  } else if (!tx && lastTxId !== null) {
+    setLastTxId(null);
   }
 
   const categories = useMemo(

@@ -106,30 +106,51 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const addTransaction = useCallback((tx: Omit<Transaction, "id" | "createdAt">) => {
     const full: Transaction = { ...tx, id: newId(), createdAt: Date.now() };
-    setData((d) => ({ ...d, transactions: [full, ...d.transactions] }));
+    const next = { ...dataRef.current, transactions: [full, ...dataRef.current.transactions] };
+    dataRef.current = next;
+    setData((d) => {
+      if (full.smsHash && d.transactions.some((t) => t.smsHash === full.smsHash)) return d;
+      return { ...d, transactions: [full, ...d.transactions] };
+    });
     return full;
   }, []);
 
   const addTransactionsBatch = useCallback((txs: Omit<Transaction, "id" | "createdAt">[]) => {
     if (txs.length === 0) return [];
     const now = Date.now();
-    const created: Transaction[] = txs.map((tx, idx) => ({
-      ...tx,
-      id: newId(),
-      createdAt: now + idx,
-    }));
+    const existingHashes = new Set(
+      dataRef.current.transactions.map((t) => t.smsHash).filter((h): h is string => Boolean(h)),
+    );
+
+    const uniqueNew: Transaction[] = [];
+    for (let idx = 0; idx < txs.length; idx += 1) {
+      const tx = txs[idx]!;
+      if (tx.smsHash) {
+        if (existingHashes.has(tx.smsHash)) continue;
+        existingHashes.add(tx.smsHash);
+      }
+      uniqueNew.push({ ...tx, id: newId(), createdAt: now + idx });
+    }
+
+    if (uniqueNew.length === 0) return [];
+
+    dataRef.current = {
+      ...dataRef.current,
+      transactions: [...uniqueNew, ...dataRef.current.transactions],
+    };
+
     setData((d) => {
-      const existingHashes = new Set(d.transactions.map((t) => t.smsHash).filter(Boolean));
-      const uniqueNew = created.filter((t) => {
+      const hashes = new Set(d.transactions.map((t) => t.smsHash).filter(Boolean));
+      const toInsert = uniqueNew.filter((t) => {
         if (!t.smsHash) return true;
-        if (existingHashes.has(t.smsHash)) return false;
-        existingHashes.add(t.smsHash);
+        if (hashes.has(t.smsHash)) return false;
+        hashes.add(t.smsHash);
         return true;
       });
-      if (uniqueNew.length === 0) return d;
-      return { ...d, transactions: [...uniqueNew, ...d.transactions] };
+      if (toInsert.length === 0) return d;
+      return { ...d, transactions: [...toInsert, ...d.transactions] };
     });
-    return created;
+    return uniqueNew;
   }, []);
 
   const hasSms = useCallback((hash: string) => {
