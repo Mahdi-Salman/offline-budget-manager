@@ -1,10 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { DEFAULT_CATEGORIES } from "./categories";
 import { BUILTIN_BANKS } from "./sms-parser";
 import type { AppData, BankTemplate, Category, Settings, Transaction } from "./types";
 
 const STORAGE_KEY = "kharj-app-data-v1";
+const CURRENT_VERSION = 2;
 
 export function newId() {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -12,7 +13,7 @@ export function newId() {
 
 function createInitialData(): AppData {
   return {
-    version: 1,
+    version: CURRENT_VERSION,
     banks: BUILTIN_BANKS.map((b) => ({ ...b, id: newId(), createdAt: Date.now() })),
     categories: DEFAULT_CATEGORIES.map((c) => ({ ...c, id: newId() })),
     transactions: [],
@@ -20,10 +21,37 @@ function createInitialData(): AppData {
   };
 }
 
+function migrateData(parsed: AppData): AppData {
+  const banks = Array.isArray(parsed.banks)
+    ? parsed.banks.map((b) => {
+        if (b.pattern) return b;
+        const builtin = BUILTIN_BANKS.find(
+          (x) => x.sender.toLowerCase() === (b.sender ?? "").toLowerCase(),
+        );
+        return builtin ? { ...b, pattern: builtin.pattern } : b;
+      })
+    : BUILTIN_BANKS.map((b) => ({ ...b, id: newId(), createdAt: Date.now() }));
+
+  return {
+    version: CURRENT_VERSION,
+    banks,
+    categories: Array.isArray(parsed.categories)
+      ? parsed.categories
+      : DEFAULT_CATEGORIES.map((c) => ({ ...c, id: newId() })),
+    transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
+    settings: {
+      displayUnit: parsed.settings?.displayUnit === "IRR" ? "IRR" : "IRT",
+      onboarded: Boolean(parsed.settings?.onboarded),
+      lastSmsSyncAt: parsed.settings?.lastSmsSyncAt,
+    },
+  };
+}
+
 interface StoreValue {
   data: AppData;
   ready: boolean;
   addTransaction: (tx: Omit<Transaction, "id" | "createdAt">) => Transaction;
+  addTransactionsBatch: (txs: Omit<Transaction, "id" | "createdAt">[]) => Transaction[];
   updateTransaction: (id: string, patch: Partial<Transaction>) => void;
   deleteTransaction: (id: string) => void;
   hasSms: (hash: string) => boolean;
@@ -43,13 +71,17 @@ const StoreContext = createContext<StoreValue | null>(null);
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<AppData>(() => createInitialData());
   const [ready, setReady] = useState(false);
+  const dataRef = useRef(data);
+  dataRef.current = data;
 
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as AppData;
-        if (parsed && Array.isArray(parsed.transactions)) setData(parsed);
+        if (parsed && Array.isArray(parsed.transactions)) {
+          setData(migrateData(parsed));
+        }
       }
     } catch {
       /* داده خراب: از حالت اولیه شروع می‌کنیم */
@@ -72,11 +104,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return full;
   }, []);
 
+  const addTransactionsBatch = useCallback((txs: Omit<Transaction, "id" | "createdAt">[]) => {
+    if (txs.length === 0) return [];
+    const now = Date.now();
+    const created: Transaction[] = txs.map((tx, idx) => ({
+      ...tx,
+      id: newId(),
+      createdAt: now + idx,
+    }));
+    setData((d) => {
+      const existingHashes = new Set(d.transactions.map((t) => t.smsHash).filter(Boolean));
+      const uniqueNew = created.filter((t) => {
+        if (!t.smsHash) return true;
+        if (existingHashes.has(t.smsHash)) return false;
+        existingHashes.add(t.smsHash);
+        return true;
+      });
+      if (uniqueNew.length === 0) return d;
+      return { ...d, transactions: [...uniqueNew, ...d.transactions] };
+    });
+    return created;
+  }, []);
+
+  const hasSms = useCallback((hash: string) => {
+    return dataRef.current.transactions.some((t) => t.smsHash === hash);
+  }, []);
+
   const value = useMemo<StoreValue>(
     () => ({
       data,
       ready,
       addTransaction,
+      addTransactionsBatch,
       updateTransaction: (id, patch) =>
         setData((d) => ({
           ...d,
@@ -84,7 +143,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         })),
       deleteTransaction: (id) =>
         setData((d) => ({ ...d, transactions: d.transactions.filter((t) => t.id !== id) })),
-      hasSms: (hash) => data.transactions.some((t) => t.smsHash === hash),
+      hasSms,
       addBank: (bank) => {
         const full: BankTemplate = { ...bank, id: newId(), createdAt: Date.now() };
         setData((d) => ({ ...d, banks: [...d.banks, full] }));
@@ -116,10 +175,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         })),
       updateSettings: (patch) =>
         setData((d) => ({ ...d, settings: { ...d.settings, ...patch } })),
-      replaceAll: (next) => setData(next),
+      replaceAll: (next) => setData(migrateData(next)),
       resetAll: () => setData(createInitialData()),
     }),
-    [data, ready, addTransaction],
+    [data, ready, addTransaction, addTransactionsBatch, hasSms],
   );
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
