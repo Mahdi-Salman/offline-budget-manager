@@ -134,9 +134,7 @@ public class SmsInboxPlugin extends Plugin {
     private void readSms(PluginCall call) {
         JSObject filter = call.getObject("filter", new JSObject());
         int maxCount = filter.getInteger("maxCount", 300);
-        long sinceTs = filter.has("sinceTs") && !filter.isNull("sinceTs")
-                ? filter.getLong("sinceTs")
-                : 0L;
+        long sinceTs = filter.optLong("sinceTs", 0L);
 
         String selection = sinceTs > 0 ? "date >= ?" : null;
         String[] selectionArgs = sinceTs > 0 ? new String[]{String.valueOf(sinceTs)} : null;
