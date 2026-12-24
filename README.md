@@ -1,239 +1,155 @@
-# 📱 Offline budget manager
+# 📱 Kharjineh — Offline Budget Manager
 
-An Android-first expense management application that automatically reads bank transaction SMS messages, extracts transaction information, and helps users organize and analyze their spending.
+An Android-first Persian expense & budget management application that automatically reads bank transaction SMS messages, notifies you in real time to ask what each transaction was for, tracks account balances across multiple banks/cards, and visualizes your spending — **100% offline**.
 
-Built with **React + TanStack Start + Tailwind CSS**, then packaged as a native Android application using **Capacitor**.
+Built with **React 19 + TanStack Start + Tailwind CSS v4 + Recharts**, packaged as a native Android APK with **Capacitor 8**.
 
-> 📄 **Latest Upgrade Report (Persian):** [docs/REPORT.md](./docs/REPORT.md)
+> 📄 **Detailed Upgrade Report (Persian):** [docs/REPORT.md](./docs/REPORT.md)
 
 ---
 
 ## ✨ Features
 
-### 📩 Automatic SMS Processing
+### 📩 Automatic Background SMS Processing & Notifications
+- **Static Android `BroadcastReceiver`** (`SmsBroadcastReceiver`) detects bank transaction SMS even when the app is closed.
+- Sends a **real high-priority notification** asking *"این ۵۰۰,۰۰۰ تومنی که اومد حسابت برای چی بود؟"* / *"این ۱۰۰,۰۰۰ تومنی که خرج کردی برای چی بود؟"*.
+- Tapping the notification opens the app directly into the interactive categorization prompt and saves the category reliably.
+- Properly reassembles **multipart SMS** messages per sender.
+- Automatically **ignores OTP / dynamic password** messages (`رمز پویا`, `کد تایید`, `محرمانه`, etc.).
+- Filters out SMS transactions **below 10,000 Toman (100,000 Rial)** by default (`minAmountRial` setting).
+- Atomic batch deduplication prevents duplicate entries during inbox sync.
 
-- Read incoming bank transaction SMS messages
-- Detect deposits and withdrawals
-- Extract:
-  - Amount
-  - Balance
-  - Date
-  - Account Number
-  - Transaction Type
+### 🏦 Dynamic Bank Pattern Learner
+Unlike apps that hardcode supported banks, Kharjineh learns parsing rules from **1 or 2 sample SMS messages**:
+- Paste 1 or 2 sample SMS messages from any bank in **Settings**.
+- Automatically detects:
+  - Bank name & sender hint
+  - Currency unit (`IRR` / `IRT`)
+  - Parsing mode (`keyword`, `signed +/-`, or `custom` label)
+  - Regex rules for **amount**, **balance**, **account/card number**, and **channel**
+- Shows a **live preview** for every sample SMS, a **confidence score (0–100%)**, and helpful warnings.
+- Supports optional custom expense/income keywords and multiple sender aliases.
+- Includes built-in patterns for **Tejarat Bank** and **Qarz-ol-Hasaneh Mehr Iran**.
 
----
+### 🗂 Flexible Expense & Income Categorization
+- Supports **3 category types**:
+  - **برداشت** (`expense`) — with optional monthly budget limit
+  - **واریز** (`income`)
+  - **هر دو** (`both`) — ideal for loans (`وام`), debts (`قرض`), or transfers (`انتقال`)
+- Interactive **categorization queue (wizard)** with progress counter, raw SMS preview, post-transaction balance, and smart category/note suggestions.
+- Filter categories by `همه` / `برداشت` / `واریز` / `هر دو` with accurate monthly totals for each type.
 
-### 🏦 Dynamic Bank Support
+### 💳 Multi-Bank / Multi-Card Views
+- Horizontal **account/card tabs** (`AccountTabs`) across **Home**, **Transactions**, and **Charts**.
+- Tap any bank/card to view **its own balance, monthly income/expense, net cashflow, transactions, and analytics** — or select **همه حساب‌ها** for the combined view.
+- Clean RTL mobile layout with zero horizontal overflow (`overflow-x: clip`, proper flex shrinking).
 
-Unlike applications that hardcode supported banks, this project includes a dynamic pattern system.
+### 📊 Analytics & Charts
+- Monthly KPI cards: **Expense**, **Income**, and **Net Balance**
+- **Expense by Category** donut chart with percentages
+- **Budget vs Actual** progress bars (highlights overspending in red)
+- **6-Month Comparison** bar chart (expense vs income) with legend and unit-aware tooltips
+- **Balance Trend** line chart scoped to all accounts or any selected bank/card
 
-Users can:
-
-- Add unlimited banks
-- Register SMS sender IDs
-- Paste a sample SMS
-- Automatically generate parsing rules
-- Edit and save parsing patterns
-
-If an SMS cannot be parsed, it is moved to an "Unknown Transactions" queue for manual correction.
-
----
-
-### 🗂 Expense Categorization
-
-Default categories include:
-
-- Food
-- Groceries
-- Clothing
-- Entertainment
-- Football
-- Gym
-- Diet
-- Bills
-- Transportation
-- Health
-- Transfers
-- Income
-- Others
-
-Users can:
-
-- Create custom categories
-- Change colors
-- Select icons
-- Create unlimited subcategories
-
----
-
-### 🧠 Smart Suggestions
-
-The application learns from previous transactions.
-
-For repeated merchants or similar transactions it can suggest:
-
-- Previous category
-- Previous subcategory
-
-Users can permanently lock automatic categorization rules.
-
----
-
-### 📊 Dashboard
-
-- Monthly expenses
-- Monthly income
-- Account balances
-- Uncategorized transactions
-- Quick categorization
-
----
-
-### 📈 Analytics
-
-- Expense Pie Chart
-- Monthly Comparison
-- Balance Trend
-- Top Spending Categories
-
----
-
-### 💾 Offline First
-
-No backend.
-
-No cloud.
-
-Everything is stored locally using IndexedDB.
-
-Features include:
-
-- Backup to JSON
-- Restore from JSON
-- Complete offline functionality
-
----
-
-## 🔒 Privacy
-
-Your financial information never leaves your device.
-
-The application:
-
-- Does not use cloud storage
-- Does not send data to any server
-- Does not require user accounts
-- Does not collect analytics
+### 💾 Offline First & Privacy
+- No backend, no cloud, no accounts, no analytics.
+- All data stays locally on your device in **`localStorage`** (`kharj-app-data-v1`, schema v2 with automatic migration).
+- Export and restore full **JSON backups** from Settings.
 
 ---
 
 ## 🛠 Tech Stack
 
-- React
-- TanStack Start
-- Tailwind CSS
-- Capacitor
-- IndexedDB
-- TypeScript
-- Local Notifications
+- **Frontend:** React 19, TypeScript, Vite 8, TanStack Router / Start, Tailwind CSS v4, shadcn/ui (Radix), Recharts
+- **Android Native:** Capacitor 8, custom `SmsInboxPlugin` & `SmsBroadcastReceiver` (Java)
+- **Storage:** Local-only (`localStorage` + JSON backup/restore)
+- **Tests:** Node.js built-in test runner (`node --experimental-strip-types --test`)
 
 ---
 
 ## 📱 Platform Support
 
 | Platform | Status |
-|----------|--------|
-| Android APK | ✅ Supported |
-| Web | ✅ Manual SMS mode |
+|---|---|
+| Android APK | ✅ Supported (auto SMS + notifications) |
+| Web | ✅ Supported (manual / paste SMS mode) |
 | iOS | ❌ Not supported |
 
----
+### Android Permissions
+- `READ_SMS` — Scan existing bank transaction SMS messages
+- `RECEIVE_SMS` — Detect incoming bank transaction SMS in real time
+- `POST_NOTIFICATIONS` — Ask you to categorize new transactions (Android 13+)
 
-## Permissions
-
-Android requires:
-
-- READ_SMS
-- RECEIVE_SMS
-
-These permissions are only used for reading bank transaction messages locally.
+All permissions are processed strictly **on-device**.
 
 ---
 
-## 📦 Download
+## 🧪 Testing & Verification
 
-Download the latest Android APK from the **Releases** page.
+```bash
+# Type check
+npx tsc --noEmit
 
-➡️ **[Download the latest APK](https://github.com/Mahdi-Salman/offline-budget-manager/releases/latest)**
-
-After downloading:
-
-1. Enable **Install unknown apps** if Android asks.
-2. Install the APK.
-3. Grant the required SMS permissions.
-4. Start tracking your expenses.
+# Unit tests (SMS parser, dynamic pattern learner, balances)
+node --experimental-strip-types --test src/lib/__tests__/core.test.ts
+```
 
 ---
 
 ## 👨‍💻 Build from Source
 
-Clone the repository:
-
 ```bash
-git clone https://github.com/<username>/<repository>.git
-```
-
-Install dependencies:
-
-```bash
+git clone https://github.com/Mahdi-Salman/offline-budget-manager.git
+cd offline-budget-manager
 npm install
 ```
 
-Run the development server:
-
+### Web Development
 ```bash
 npm run dev
 ```
 
-Build the web application:
+### Build Android APK
+Capacitor 8 requires **JDK 21+** (Android Studio's bundled JBR works out of the box):
 
 ```bash
 npm run build
+npx cap sync android
+cd android && JAVA_HOME=/snap/android-studio/current/jbr ./gradlew assembleDebug
 ```
 
-Generate the Android project:
-
-```bash
-npx cap sync
+The generated APK will be at:
+```
+android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Open Android Studio:
+Or open the `android/` folder in Android Studio (`npx cap open android`) and use **Build → Build App Bundle(s) / APK(s) → Build APK(s)**.
 
-```bash
-npx cap open android
-```
+---
 
-Build the APK from Android Studio.
-```
+## 🏗 Architecture
 
-## Architecture
-
-```
-Bank SMS
+```text
+Incoming Bank SMS (even when app is closed)
       │
       ▼
-SMS Parser
+SmsBroadcastReceiver (Android)
+  • Reassembles multipart SMS
+  • Skips OTP & amounts < 10,000 Toman
+  • Queues SMS + posts high-priority notification
       │
       ▼
-Transaction
+SmsInboxPlugin ◄──► SmsSyncCard (Web / Capacitor bridge)
       │
       ▼
-Category Engine
+Dynamic SMS Parser + Pattern Learner (per-bank rules)
       │
       ▼
-IndexedDB
+Atomic Store (localStorage v2, batch deduplication)
       │
       ▼
-Dashboard & Charts
+Categorize Queue ("برای چی بود؟") + Balance Engine
+      │
+      ▼
+Home / Transactions / Charts (per-bank/card tabs)
 ```
-
