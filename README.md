@@ -4,6 +4,8 @@ An Android-first expense management application that automatically reads bank tr
 
 Built with **React + TanStack Start + Tailwind CSS**, then packaged as a native Android application using **Capacitor**.
 
+> 📄 **Latest Upgrade Report (Persian):** [docs/REPORT.md](./docs/REPORT.md)
+
 ---
 
 ## ✨ Features
