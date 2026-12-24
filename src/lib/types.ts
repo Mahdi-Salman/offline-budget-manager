@@ -76,6 +76,8 @@ export interface Settings {
   displayUnit: "IRR" | "IRT";
   onboarded: boolean;
   lastSmsSyncAt?: number | undefined;
+  /** حداقل مبلغ تراکنش پیامکی به ریال (پیش‌فرض ۱۰۰,۰۰۰ ریال = ۱۰,۰۰۰ تومان) */
+  minAmountRial?: number | undefined;
 }
 
 export interface AppData {

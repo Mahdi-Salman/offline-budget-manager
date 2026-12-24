@@ -1,10 +1,10 @@
 import { useCallback } from "react";
 import { detectBank, parseSms, smsHash } from "./sms-parser";
-import { useStore } from "./store";
+import { DEFAULT_MIN_AMOUNT_RIAL, useStore } from "./store";
 import type { Transaction } from "./types";
 
 export interface ImportResult {
-  status: "added" | "duplicate" | "unparsed" | "unknown-bank";
+  status: "added" | "duplicate" | "unparsed" | "unknown-bank" | "below-threshold";
   transaction?: Transaction;
 }
 
@@ -12,11 +12,13 @@ export interface BatchImportResult {
   added: Transaction[];
   duplicates: number;
   skipped: number;
+  belowThreshold: number;
 }
 
 /** یک متن پیامک را پارس و در صورت معتبر بودن ذخیره می‌کند. */
 export function useSmsImport() {
   const { data, addTransaction, addTransactionsBatch, hasSms } = useStore();
+  const minAmount = data.settings.minAmountRial ?? DEFAULT_MIN_AMOUNT_RIAL;
 
   const importOne = useCallback(
     (text: string, senderHint?: string, fallbackTs?: number): ImportResult => {
@@ -28,6 +30,10 @@ export function useSmsImport() {
 
       if (parsed.amount === null || parsed.kind === null) {
         return { status: bank ? "unparsed" : "unknown-bank" };
+      }
+
+      if (parsed.amount < minAmount) {
+        return { status: "below-threshold" };
       }
 
       const hash = smsHash(clean);
@@ -49,7 +55,7 @@ export function useSmsImport() {
 
       return { status: "added", transaction: tx };
     },
-    [data.banks, addTransaction, hasSms],
+    [data.banks, minAmount, addTransaction, hasSms],
   );
 
   const importBatch = useCallback(
@@ -60,6 +66,7 @@ export function useSmsImport() {
       const pending: Omit<Transaction, "id" | "createdAt">[] = [];
       let duplicates = 0;
       let skipped = 0;
+      let belowThreshold = 0;
 
       for (const item of items) {
         const clean = item.body.trim();
@@ -81,6 +88,11 @@ export function useSmsImport() {
           continue;
         }
 
+        if (parsed.amount < minAmount) {
+          belowThreshold += 1;
+          continue;
+        }
+
         seenHashes.add(hash);
         pending.push({
           ts: parsed.ts ?? item.date ?? Date.now(),
@@ -98,9 +110,9 @@ export function useSmsImport() {
       }
 
       const added = addTransactionsBatch(pending);
-      return { added, duplicates, skipped };
+      return { added, duplicates, skipped, belowThreshold };
     },
-    [data.banks, data.transactions, addTransactionsBatch],
+    [data.banks, data.transactions, minAmount, addTransactionsBatch],
   );
 
   return Object.assign(importOne, { importOne, importBatch });

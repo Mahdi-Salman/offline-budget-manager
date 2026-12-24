@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -21,6 +22,9 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -32,6 +36,12 @@ import java.util.Map;
             strings = {
                 Manifest.permission.READ_SMS,
                 Manifest.permission.RECEIVE_SMS
+            }
+        ),
+        @Permission(
+            alias = "notifications",
+            strings = {
+                Manifest.permission.POST_NOTIFICATIONS
             }
         )
     }
@@ -55,7 +65,6 @@ public class SmsInboxPlugin extends Plugin {
                 String format = bundle.getString("format");
                 if (pdus == null || pdus.length == 0) return;
 
-                // تجمیع پیامک‌های چندبخشی (Multipart) بر اساس فرستنده
                 Map<String, StringBuilder> bodies = new LinkedHashMap<>();
                 Map<String, Long> timestamps = new LinkedHashMap<>();
 
@@ -107,10 +116,72 @@ public class SmsInboxPlugin extends Plugin {
             try {
                 getContext().unregisterReceiver(smsReceiver);
             } catch (IllegalArgumentException ignored) {
-                // گیرنده قبلاً لغو ثبت شده است
             }
             smsReceiver = null;
         }
+    }
+
+    @PluginMethod
+    public void requestNotificationPermission(PluginCall call) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            JSObject ret = new JSObject();
+            ret.put("granted", true);
+            call.resolve(ret);
+            return;
+        }
+        if (getPermissionState("notifications") == PermissionState.GRANTED) {
+            JSObject ret = new JSObject();
+            ret.put("granted", true);
+            call.resolve(ret);
+            return;
+        }
+        requestPermissionForAlias("notifications", call, "notifPermissionsCallback");
+    }
+
+    @PermissionCallback
+    private void notifPermissionsCallback(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("granted", getPermissionState("notifications") == PermissionState.GRANTED);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void consumePendingSms(PluginCall call) {
+        JSArray smsList = new JSArray();
+        try {
+            SharedPreferences prefs = getContext().getSharedPreferences(
+                    SmsBroadcastReceiver.PREFS_NAME,
+                    Context.MODE_PRIVATE
+            );
+            String raw = prefs.getString(SmsBroadcastReceiver.KEY_QUEUE, "[]");
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                JSObject item = new JSObject();
+                item.put("address", o.optString("address", ""));
+                item.put("body", o.optString("body", ""));
+                item.put("date", o.optLong("date", 0L));
+                smsList.put(item);
+            }
+            if (arr.length() > 0) {
+                prefs.edit().remove(SmsBroadcastReceiver.KEY_QUEUE).apply();
+            }
+        } catch (Exception ignored) {
+        }
+
+        boolean openPrompt = false;
+        if (getActivity() != null && getActivity().getIntent() != null) {
+            openPrompt = getActivity().getIntent().getBooleanExtra(
+                    SmsBroadcastReceiver.EXTRA_OPEN_CATEGORIZE,
+                    false
+            );
+            getActivity().getIntent().removeExtra(SmsBroadcastReceiver.EXTRA_OPEN_CATEGORIZE);
+        }
+
+        JSObject ret = new JSObject();
+        ret.put("smsList", smsList);
+        ret.put("openPrompt", openPrompt);
+        call.resolve(ret);
     }
 
     @PluginMethod

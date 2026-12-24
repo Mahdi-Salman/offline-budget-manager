@@ -11,13 +11,15 @@ export function newId() {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
 
+export const DEFAULT_MIN_AMOUNT_RIAL = 100_000; // ۱۰,۰۰۰ تومان
+
 function createInitialData(): AppData {
   return {
     version: CURRENT_VERSION,
     banks: BUILTIN_BANKS.map((b) => ({ ...b, id: newId(), createdAt: Date.now() })),
     categories: DEFAULT_CATEGORIES.map((c) => ({ ...c, id: newId() })),
     transactions: [],
-    settings: { displayUnit: "IRT", onboarded: false },
+    settings: { displayUnit: "IRT", onboarded: false, minAmountRial: DEFAULT_MIN_AMOUNT_RIAL },
   };
 }
 
@@ -43,6 +45,10 @@ function migrateData(parsed: AppData): AppData {
       displayUnit: parsed.settings?.displayUnit === "IRR" ? "IRR" : "IRT",
       onboarded: Boolean(parsed.settings?.onboarded),
       lastSmsSyncAt: parsed.settings?.lastSmsSyncAt,
+      minAmountRial:
+        typeof parsed.settings?.minAmountRial === "number"
+          ? parsed.settings.minAmountRial
+          : DEFAULT_MIN_AMOUNT_RIAL,
     },
   };
 }

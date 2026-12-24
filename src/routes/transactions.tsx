@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { Plus, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -11,10 +11,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { PageHeader } from "@/components/PageHeader";
+import { AccountTabs } from "@/components/AccountTabs";
 import { TransactionRow } from "@/components/TransactionRow";
 import { CategorizeDialog } from "@/components/CategorizeDialog";
 import { AddTransactionDialog } from "@/components/AddTransactionDialog";
-import { useStore } from "@/lib/store";
+import { DEFAULT_MIN_AMOUNT_RIAL, useStore } from "@/lib/store";
+import { accountKey, computeAccountBalances } from "@/lib/balances";
+import { formatAmount, toPersianDigits } from "@/lib/money";
 import { formatJalaliLong, jalaliMonthKey, jalaliMonthLabel } from "@/lib/jalali";
 import type { Transaction } from "@/lib/types";
 
@@ -24,7 +27,7 @@ export const Route = createFileRoute("/transactions")({
       { title: "تراکنش‌ها — خرجینه" },
       {
         name: "description",
-        content: "همه واریز و برداشت‌ها با فیلتر ماه، دسته، بانک و جستجو در متن.",
+        content: "همه واریز و برداشت‌ها به تفکیک هر بانک و کارت با فیلتر ماه، دسته و جستجو.",
       },
       { property: "og:title", content: "تراکنش‌ها — خرجینه" },
       { property: "og:description", content: "لیست کامل تراکنش‌های بانکی با فیلتر و جستجو." },
@@ -35,20 +38,40 @@ export const Route = createFileRoute("/transactions")({
 
 function TransactionsPage() {
   const { data, deleteTransaction } = useStore();
+  const unit = data.settings.displayUnit;
+  const minAmount = data.settings.minAmountRial ?? DEFAULT_MIN_AMOUNT_RIAL;
+
   const [active, setActive] = useState<Transaction | null>(null);
+  const [selectedAccount, setSelectedAccount] = useState("all");
   const [query, setQuery] = useState("");
   const [cat, setCat] = useState("all");
   const [kind, setKind] = useState("all");
   const [month, setMonth] = useState("all");
 
+  const balances = useMemo(() => computeAccountBalances(data.transactions), [data.transactions]);
+  const activeAccount = useMemo(
+    () =>
+      selectedAccount === "all"
+        ? null
+        : (balances.find((b) => b.key === selectedAccount) ?? null),
+    [balances, selectedAccount],
+  );
+
+  // نادیده گرفتن تراکنش‌های پیامکی زیر ۱۰,۰۰۰ تومان (۱۰۰,۰۰۰ ریال)
+  const eligible = useMemo(
+    () => data.transactions.filter((t) => t.source === "manual" || t.amount >= minAmount),
+    [data.transactions, minAmount],
+  );
+
   const months = useMemo(() => {
-    const set = new Set(data.transactions.map((t) => jalaliMonthKey(t.ts)));
+    const set = new Set(eligible.map((t) => jalaliMonthKey(t.ts)));
     return [...set].sort().reverse();
-  }, [data.transactions]);
+  }, [eligible]);
 
   const list = useMemo(() => {
-    return data.transactions
+    return eligible
       .filter((t) => {
+        if (selectedAccount !== "all" && accountKey(t) !== selectedAccount) return false;
         if (kind !== "all" && t.kind !== kind) return false;
         if (cat === "none" ? Boolean(t.categoryId) : cat !== "all" && t.categoryId !== cat)
           return false;
@@ -61,7 +84,7 @@ function TransactionsPage() {
         return true;
       })
       .sort((a, b) => b.ts - a.ts);
-  }, [data.transactions, kind, cat, month, query]);
+  }, [eligible, selectedAccount, kind, cat, month, query]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, Transaction[]>();
@@ -73,10 +96,10 @@ function TransactionsPage() {
   }, [list]);
 
   return (
-    <div className="space-y-4">
+    <div className="w-full min-w-0 space-y-4 overflow-x-clip pb-6">
       <PageHeader
         title="تراکنش‌ها"
-        subtitle={`${list.length} مورد`}
+        subtitle={`${toPersianDigits(list.length)} مورد (بالای ۱۰ هزار تومان)`}
         action={
           <AddTransactionDialog
             trigger={
@@ -89,15 +112,43 @@ function TransactionsPage() {
         }
       />
 
-      <div className="space-y-2 px-4">
+      {balances.length > 0 ? (
+        <AccountTabs
+          accounts={balances}
+          selected={selectedAccount}
+          onSelect={setSelectedAccount}
+        />
+      ) : null}
+
+      {activeAccount ? (
+        <div className="mx-4 flex items-center justify-between gap-2 rounded-2xl border border-primary/25 bg-primary/5 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <Wallet className="size-4 shrink-0 text-primary" />
+            <div className="min-w-0">
+              <div className="truncate text-xs font-bold">{activeAccount.bankName}</div>
+              {activeAccount.account ? (
+                <div dir="ltr" className="num truncate text-[10px] text-muted-foreground">
+                  {activeAccount.account}
+                </div>
+              ) : null}
+            </div>
+          </div>
+          <div className="num shrink-0 text-sm font-extrabold">
+            {formatAmount(activeAccount.balance, unit)}
+          </div>
+        </div>
+      ) : null}
+
+      <div className="w-full min-w-0 space-y-2 px-4">
         <Input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="جستجو در یادداشت، بانک یا متن پیامک"
+          className="w-full"
         />
         <div className="grid grid-cols-3 gap-2">
           <Select value={month} onValueChange={setMonth}>
-            <SelectTrigger>
+            <SelectTrigger className="w-full min-w-0 text-xs">
               <SelectValue placeholder="ماه" />
             </SelectTrigger>
             <SelectContent>
@@ -110,7 +161,7 @@ function TransactionsPage() {
             </SelectContent>
           </Select>
           <Select value={cat} onValueChange={setCat}>
-            <SelectTrigger>
+            <SelectTrigger className="w-full min-w-0 text-xs">
               <SelectValue placeholder="دسته" />
             </SelectTrigger>
             <SelectContent>
@@ -124,7 +175,7 @@ function TransactionsPage() {
             </SelectContent>
           </Select>
           <Select value={kind} onValueChange={setKind}>
-            <SelectTrigger>
+            <SelectTrigger className="w-full min-w-0 text-xs">
               <SelectValue placeholder="نوع" />
             </SelectTrigger>
             <SelectContent>
@@ -136,30 +187,25 @@ function TransactionsPage() {
         </div>
       </div>
 
-      <div className="space-y-4 px-4">
+      <div className="w-full min-w-0 space-y-4 px-4">
         {grouped.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-border p-8 text-center text-xs text-muted-foreground">
-            چیزی پیدا نشد.
+            تراکنشی در این فیلتر پیدا نشد.
           </p>
         ) : (
           grouped.map(([day, items]) => (
-            <section key={day} className="space-y-2">
+            <section key={day} className="w-full min-w-0 space-y-2">
               <h2 className="text-xs font-semibold text-muted-foreground">{day}</h2>
-              {items.map((t) => (
-                <div key={t.id} className="flex items-center gap-2">
-                  <div className="flex-1">
-                    <TransactionRow tx={t} onClick={setActive} />
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="حذف تراکنش"
-                    onClick={() => deleteTransaction(t.id)}
-                    className="rounded-full p-2 text-muted-foreground"
-                  >
-                    <Trash2 className="size-4" />
-                  </button>
-                </div>
-              ))}
+              <div className="space-y-2">
+                {items.map((t) => (
+                  <TransactionRow
+                    key={t.id}
+                    tx={t}
+                    onClick={setActive}
+                    onDelete={(tx) => deleteTransaction(tx.id)}
+                  />
+                ))}
+              </div>
             </section>
           ))
         )}

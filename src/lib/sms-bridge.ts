@@ -1,5 +1,5 @@
 /**
- * پل خواندن پیامک.
+ * پل خواندن پیامک و نوتیفیکیشن بومی اندروید.
  * روی وب هیچ دسترسی‌ای وجود ندارد و همه‌چیز به حالت «ورود دستی» برمی‌گردد.
  * داخل APK اندروید (Capacitor) پلاگین SmsInbox صدا زده می‌شود.
  */
@@ -11,11 +11,13 @@ export interface RawSms {
 }
 
 interface SmsPlugin {
-  checkPermissions?: () => Promise<{ sms: string }>;
-  requestPermissions?: () => Promise<{ sms: string }>;
+  checkPermissions?: () => Promise<{ sms?: string; notifications?: string }>;
+  requestPermissions?: () => Promise<{ sms?: string; notifications?: string }>;
+  requestNotificationPermission?: () => Promise<{ granted: boolean }>;
   getSmsList?: (options: {
     filter?: { maxCount?: number; sinceTs?: number };
   }) => Promise<{ smsList: RawSms[] }>;
+  consumePendingSms?: () => Promise<{ smsList: RawSms[]; openPrompt: boolean }>;
   addListener?: (
     event: string,
     cb: (sms: RawSms) => void,
@@ -47,7 +49,21 @@ export async function requestSmsPermission(): Promise<boolean> {
   return res.sms === "granted";
 }
 
-export async function readInbox(options?: { maxCount?: number; sinceTs?: number }): Promise<RawSms[]> {
+export async function requestNotificationPermission(): Promise<boolean> {
+  const plugin = getPlugin();
+  if (!plugin?.requestNotificationPermission) return true;
+  try {
+    const res = await plugin.requestNotificationPermission();
+    return res.granted;
+  } catch {
+    return false;
+  }
+}
+
+export async function readInbox(options?: {
+  maxCount?: number;
+  sinceTs?: number;
+}): Promise<RawSms[]> {
   const plugin = getPlugin();
   if (!plugin?.getSmsList) return [];
   const res = await plugin.getSmsList({
@@ -57,6 +73,17 @@ export async function readInbox(options?: { maxCount?: number; sinceTs?: number 
     },
   });
   return res.smsList ?? [];
+}
+
+/** پیامک‌هایی که وقتی اپ بسته بود رسیده‌اند و نوتیفیکیشن ساخته‌اند را برمی‌دارد */
+export async function consumePendingSms(): Promise<{ smsList: RawSms[]; openPrompt: boolean }> {
+  const plugin = getPlugin();
+  if (!plugin?.consumePendingSms) return { smsList: [], openPrompt: false };
+  try {
+    return await plugin.consumePendingSms();
+  } catch {
+    return { smsList: [], openPrompt: false };
+  }
 }
 
 export async function onSmsReceived(cb: (sms: RawSms) => void) {

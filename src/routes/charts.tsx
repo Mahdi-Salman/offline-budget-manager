@@ -15,16 +15,10 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { PageHeader } from "@/components/PageHeader";
-import { useStore } from "@/lib/store";
-import { computeAccountBalances, computeBalanceTrend } from "@/lib/balances";
+import { AccountTabs } from "@/components/AccountTabs";
+import { DEFAULT_MIN_AMOUNT_RIAL, useStore } from "@/lib/store";
+import { accountKey, computeAccountBalances, computeBalanceTrend } from "@/lib/balances";
 import { formatAmount, shortAmount, toPersianDigits, unitLabel } from "@/lib/money";
 import {
   currentJalaliMonthKey,
@@ -40,10 +34,10 @@ export const Route = createFileRoute("/charts")({
       { title: "نمودارها — خرجینه" },
       {
         name: "description",
-        content: "سهم هر دسته از خرج ماه، بودجه در برابر خرج، مقایسه ماه‌ها و روند مانده حساب.",
+        content: "سهم هر دسته از خرج ماه، بودجه در برابر خرج، مقایسه ماه‌ها و روند مانده به تفکیک حساب.",
       },
       { property: "og:title", content: "نمودارها — خرجینه" },
-      { property: "og:description", content: "ببین بیشتر خرجت برای چه چیزی بوده است." },
+      { property: "og:description", content: "ببین بیشتر خرجت در هر حساب برای چه چیزی بوده است." },
     ],
   }),
   component: ChartsPage,
@@ -52,13 +46,25 @@ export const Route = createFileRoute("/charts")({
 function ChartsPage() {
   const { data } = useStore();
   const unit = data.settings.displayUnit;
+  const minAmount = data.settings.minAmountRial ?? DEFAULT_MIN_AMOUNT_RIAL;
+
   const [month, setMonth] = useState(currentJalaliMonthKey());
-  const [balanceAccount, setBalanceAccount] = useState("all");
+  const [selectedAccount, setSelectedAccount] = useState("all");
+
+  const accounts = useMemo(() => computeAccountBalances(data.transactions), [data.transactions]);
+
+  const scopedTransactions = useMemo(() => {
+    return data.transactions.filter((t) => {
+      if (t.source !== "manual" && t.amount < minAmount) return false;
+      if (selectedAccount !== "all" && accountKey(t) !== selectedAccount) return false;
+      return true;
+    });
+  }, [data.transactions, selectedAccount, minAmount]);
 
   const monthTx = useMemo(() => {
     const { start, end } = jalaliMonthRange(month);
-    return data.transactions.filter((t) => t.ts >= start && t.ts < end);
-  }, [data.transactions, month]);
+    return scopedTransactions.filter((t) => t.ts >= start && t.ts < end);
+  }, [scopedTransactions, month]);
 
   const monthExpense = useMemo(
     () => monthTx.filter((t) => t.kind === "expense").reduce((s, t) => s + t.amount, 0),
@@ -109,7 +115,7 @@ function ChartsPage() {
     for (let i = 5; i >= 0; i -= 1) keys.push(shiftMonthKey(month, -i));
     return keys.map((k) => {
       const { start, end } = jalaliMonthRange(k);
-      const inRange = data.transactions.filter((t) => t.ts >= start && t.ts < end);
+      const inRange = scopedTransactions.filter((t) => t.ts >= start && t.ts < end);
       return {
         key: k,
         label: jalaliMonthLabel(k).split(" ")[0] ?? k,
@@ -117,25 +123,42 @@ function ChartsPage() {
         income: inRange.filter((t) => t.kind === "income").reduce((s, t) => s + t.amount, 0),
       };
     });
-  }, [data.transactions, month]);
-
-  const accounts = useMemo(() => computeAccountBalances(data.transactions), [data.transactions]);
+  }, [scopedTransactions, month]);
 
   const balanceTrend = useMemo(
     () =>
-      computeBalanceTrend(data.transactions, balanceAccount, 40).map((b) => ({
+      computeBalanceTrend(data.transactions, selectedAccount, 40).map((b) => ({
         ...b,
         label: formatJalali(b.ts).slice(5),
       })),
-    [data.transactions, balanceAccount],
+    [data.transactions, selectedAccount],
+  );
+
+  const activeAccount = useMemo(
+    () =>
+      selectedAccount === "all"
+        ? null
+        : (accounts.find((a) => a.key === selectedAccount) ?? null),
+    [accounts, selectedAccount],
   );
 
   const display = (v: number) => (unit === "IRT" ? v / 10 : v);
   const uLabel = unitLabel(unit);
 
   return (
-    <div className="space-y-5 pb-6">
-      <PageHeader title="نمودارها" subtitle="گزارش مالی و روندها" />
+    <div className="w-full min-w-0 space-y-5 overflow-x-clip pb-6">
+      <PageHeader
+        title="نمودارها"
+        subtitle={activeAccount ? activeAccount.bankName : "گزارش مالی همه حساب‌ها"}
+      />
+
+      {accounts.length > 0 ? (
+        <AccountTabs
+          accounts={accounts}
+          selected={selectedAccount}
+          onSelect={setSelectedAccount}
+        />
+      ) : null}
 
       <div className="mx-4 flex items-center justify-between rounded-2xl border border-border bg-card px-2 py-1.5">
         <button
@@ -158,20 +181,22 @@ function ChartsPage() {
       </div>
 
       <div className="grid grid-cols-3 gap-2 px-4">
-        <div className="rounded-2xl border border-border bg-card p-3 text-center">
+        <div className="min-w-0 rounded-2xl border border-border bg-card p-3 text-center">
           <div className="text-[10px] text-muted-foreground">خرج</div>
-          <div className="num mt-1 text-xs font-extrabold">{shortAmount(monthExpense, unit)}</div>
+          <div className="num mt-1 truncate text-xs font-extrabold">
+            {shortAmount(monthExpense, unit)}
+          </div>
         </div>
-        <div className="rounded-2xl border border-border bg-card p-3 text-center">
+        <div className="min-w-0 rounded-2xl border border-border bg-card p-3 text-center">
           <div className="text-[10px] text-muted-foreground">واریز</div>
-          <div className="num mt-1 text-xs font-extrabold text-success">
+          <div className="num mt-1 truncate text-xs font-extrabold text-success">
             {shortAmount(monthIncome, unit)}
           </div>
         </div>
-        <div className="rounded-2xl border border-border bg-card p-3 text-center">
+        <div className="min-w-0 rounded-2xl border border-border bg-card p-3 text-center">
           <div className="text-[10px] text-muted-foreground">تراز</div>
           <div
-            className={`num mt-1 text-xs font-extrabold ${
+            className={`num mt-1 truncate text-xs font-extrabold ${
               monthNet >= 0 ? "text-success" : "text-destructive"
             }`}
           >
@@ -184,7 +209,7 @@ function ChartsPage() {
         <h2 className="text-sm font-bold">سهم دسته‌ها از خرج</h2>
         {monthExpense === 0 ? (
           <p className="py-6 text-center text-xs text-muted-foreground">
-            این ماه خرجی ثبت نشده است.
+            این ماه خرجی در این حساب ثبت نشده است.
           </p>
         ) : (
           <>
@@ -224,10 +249,10 @@ function ChartsPage() {
                     style={{ backgroundColor: c.color }}
                   />
                   <span className="flex-1 truncate">{c.name}</span>
-                  <span className="num text-muted-foreground">
+                  <span className="num shrink-0 text-muted-foreground">
                     {toPersianDigits(Math.round((c.value / monthExpense) * 100))}٪
                   </span>
-                  <span className="num font-semibold">{shortAmount(c.value, unit)}</span>
+                  <span className="num shrink-0 font-semibold">{shortAmount(c.value, unit)}</span>
                 </li>
               ))}
             </ul>
@@ -241,9 +266,13 @@ function ChartsPage() {
           <ul className="space-y-3">
             {budgetedCategories.map((c) => (
               <li key={c.id} className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-medium">{c.name}</span>
-                  <span className={`num ${c.pct > 100 ? "font-bold text-destructive" : "text-muted-foreground"}`}>
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="truncate font-medium">{c.name}</span>
+                  <span
+                    className={`num shrink-0 ${
+                      c.pct > 100 ? "font-bold text-destructive" : "text-muted-foreground"
+                    }`}
+                  >
                     {shortAmount(c.spent, unit)} / {shortAmount(c.budget!, unit)} (
                     {toPersianDigits(c.pct)}٪)
                   </span>
@@ -302,25 +331,9 @@ function ChartsPage() {
 
       {accounts.length > 0 ? (
         <section className="mx-4 space-y-3 rounded-2xl border border-border bg-card p-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold">روند مانده حساب</h2>
-            {accounts.length > 1 ? (
-              <Select value={balanceAccount} onValueChange={setBalanceAccount}>
-                <SelectTrigger className="h-8 w-36 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">همه حساب‌ها</SelectItem>
-                  {accounts.map((a) => (
-                    <SelectItem key={a.key} value={a.key}>
-                      {a.bankName}
-                      {a.account ? ` (${a.account.slice(-4)})` : ""}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : null}
-          </div>
+          <h2 className="text-sm font-bold">
+            {activeAccount ? `روند مانده ${activeAccount.bankName}` : "روند مانده حساب‌ها"}
+          </h2>
           {balanceTrend.length > 1 ? (
             <div className="h-48">
               <ResponsiveContainer width="100%" height="100%">
