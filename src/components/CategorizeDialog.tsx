@@ -19,11 +19,11 @@ import type { Transaction } from "@/lib/types";
 
 interface CategorizeDialogProps {
   /** حالت تک‌تراکنش */
-  tx?: Transaction | null;
+  tx?: Transaction | null | undefined;
   /** حالت صف (ویزارد تعاملی برای چند تراکنش پشت سر هم) */
-  queue?: Transaction[];
-  queueIndex?: number;
-  onNext?: () => void;
+  queue?: Transaction[] | undefined;
+  queueIndex?: number | undefined;
+  onNext?: (() => void) | undefined;
   onOpenChange: (open: boolean) => void;
 }
 

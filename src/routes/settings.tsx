@@ -1,11 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useRef, useState } from "react";
-import { Download, RotateCcw, Trash2, Upload } from "lucide-react";
+import { Download, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/PageHeader";
 import { BankSetupForm } from "@/components/BankSetupForm";
+import { toPersianDigits } from "@/lib/money";
 import { useStore } from "@/lib/store";
 import type { AppData } from "@/lib/types";
 
@@ -15,10 +16,10 @@ export const Route = createFileRoute("/settings")({
       { title: "تنظیمات — خرجینه" },
       {
         name: "description",
-        content: "واحد نمایش مبلغ، مدیریت بانک‌ها و پشتیبان‌گیری از داده‌های روی گوشی.",
+        content: "واحد نمایش مبلغ، مدیریت بانک‌ها و الگوی داینامیک پیامک، پشتیبان‌گیری داده‌ها.",
       },
       { property: "og:title", content: "تنظیمات — خرجینه" },
-      { property: "og:description", content: "بانک‌ها، واحد پول و پشتیبان‌گیری داده‌ها." },
+      { property: "og:description", content: "بانک‌ها، الگوی پیامک، واحد پول و پشتیبان‌گیری." },
     ],
   }),
   component: SettingsPage,
@@ -75,23 +76,39 @@ function SettingsPage() {
 
       <section className="mx-4 space-y-3 rounded-2xl border border-border bg-card p-4">
         <div>
-          <h2 className="text-sm font-bold">بانک‌ها</h2>
+          <h2 className="text-sm font-bold">بانک‌ها و الگوهای پیامک</h2>
           <p className="text-xs text-muted-foreground">
-            فقط پیامک این فرستنده‌ها خوانده و تبدیل به تراکنش می‌شود.
+            با چسباندن ۱ یا ۲ پیامک نمونه، الگوی هر بانک به‌صورت داینامیک ساخته می‌شود.
           </p>
         </div>
         <ul className="space-y-2">
           {data.banks.map((b) => (
             <li
               key={b.id}
-              className="flex items-center justify-between rounded-xl border border-border px-3 py-2 text-sm"
+              className="flex items-center justify-between gap-2 rounded-xl border border-border px-3 py-2.5 text-sm"
             >
-              <span>
-                {b.name}
-                <span dir="ltr" className="ms-2 text-xs text-muted-foreground">
-                  {b.sender}
-                </span>
-              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="truncate font-semibold">{b.name}</span>
+                  <span dir="ltr" className="truncate text-xs text-muted-foreground">
+                    {b.sender}
+                  </span>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                  <span className="rounded-full bg-secondary px-2 py-0.5 text-secondary-foreground">
+                    {b.unit === "IRT" ? "تومان" : "ریال"}
+                  </span>
+                  {b.pattern ? (
+                    <span className="flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-primary">
+                      <Sparkles className="size-2.5" />
+                      {b.pattern.mode === "signed" ? "علامت‌دار" : "کلیدواژه‌ای"}
+                      {b.pattern.confidence
+                        ? ` · ${toPersianDigits(Math.round(b.pattern.confidence * 100))}٪`
+                        : ""}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
               <button
                 type="button"
                 aria-label={`حذف ${b.name}`}

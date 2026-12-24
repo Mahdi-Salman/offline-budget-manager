@@ -5,6 +5,7 @@ import {
   Bar,
   BarChart,
   Cell,
+  Legend,
   Line,
   LineChart,
   Pie,
@@ -12,13 +13,22 @@ import {
   ResponsiveContainer,
   Tooltip,
   XAxis,
+  YAxis,
 } from "recharts";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { PageHeader } from "@/components/PageHeader";
 import { useStore } from "@/lib/store";
-import { formatAmount, shortAmount, toPersianDigits } from "@/lib/money";
+import { computeAccountBalances, computeBalanceTrend } from "@/lib/balances";
+import { formatAmount, shortAmount, toPersianDigits, unitLabel } from "@/lib/money";
 import {
   currentJalaliMonthKey,
-  jalaliMonthKey,
+  formatJalali,
   jalaliMonthLabel,
   jalaliMonthRange,
   shiftMonthKey,
@@ -30,7 +40,7 @@ export const Route = createFileRoute("/charts")({
       { title: "نمودارها — خرجینه" },
       {
         name: "description",
-        content: "سهم هر دسته از خرج ماه، مقایسه ماه‌ها و روند مانده حساب.",
+        content: "سهم هر دسته از خرج ماه، بودجه در برابر خرج، مقایسه ماه‌ها و روند مانده حساب.",
       },
       { property: "og:title", content: "نمودارها — خرجینه" },
       { property: "og:description", content: "ببین بیشتر خرجت برای چه چیزی بوده است." },
@@ -43,11 +53,22 @@ function ChartsPage() {
   const { data } = useStore();
   const unit = data.settings.displayUnit;
   const [month, setMonth] = useState(currentJalaliMonthKey());
+  const [balanceAccount, setBalanceAccount] = useState("all");
 
   const monthTx = useMemo(() => {
     const { start, end } = jalaliMonthRange(month);
     return data.transactions.filter((t) => t.ts >= start && t.ts < end);
   }, [data.transactions, month]);
+
+  const monthExpense = useMemo(
+    () => monthTx.filter((t) => t.kind === "expense").reduce((s, t) => s + t.amount, 0),
+    [monthTx],
+  );
+  const monthIncome = useMemo(
+    () => monthTx.filter((t) => t.kind === "income").reduce((s, t) => s + t.amount, 0),
+    [monthTx],
+  );
+  const monthNet = monthIncome - monthExpense;
 
   const byCategory = useMemo(() => {
     const map = new Map<string, number>();
@@ -59,12 +80,29 @@ function ChartsPage() {
     return [...map.entries()]
       .map(([id, value]) => {
         const c = data.categories.find((x) => x.id === id);
-        return { id, name: c?.name ?? "بدون دسته", color: c?.color ?? "#64748b", value };
+        return {
+          id,
+          name: c?.name ?? "بدون دسته",
+          color: c?.color ?? "#64748b",
+          value,
+          budget: c?.budget,
+        };
       })
       .sort((a, b) => b.value - a.value);
   }, [monthTx, data.categories]);
 
-  const totalExpense = byCategory.reduce((s, c) => s + c.value, 0);
+  const budgetedCategories = useMemo(() => {
+    return data.categories
+      .filter((c) => typeof c.budget === "number" && c.budget > 0 && c.kind !== "income")
+      .map((c) => {
+        const spent = monthTx
+          .filter((t) => t.kind === "expense" && t.categoryId === c.id)
+          .reduce((s, t) => s + t.amount, 0);
+        const pct = Math.round((spent / c.budget!) * 100);
+        return { ...c, spent, pct };
+      })
+      .sort((a, b) => b.pct - a.pct);
+  }, [data.categories, monthTx]);
 
   const monthly = useMemo(() => {
     const keys: string[] = [];
@@ -81,21 +119,23 @@ function ChartsPage() {
     });
   }, [data.transactions, month]);
 
+  const accounts = useMemo(() => computeAccountBalances(data.transactions), [data.transactions]);
+
   const balanceTrend = useMemo(
     () =>
-      [...data.transactions]
-        .filter((t) => t.balance !== undefined)
-        .sort((a, b) => a.ts - b.ts)
-        .slice(-30)
-        .map((t) => ({ ts: t.ts, balance: t.balance ?? 0, label: jalaliMonthKey(t.ts) })),
-    [data.transactions],
+      computeBalanceTrend(data.transactions, balanceAccount, 40).map((b) => ({
+        ...b,
+        label: formatJalali(b.ts).slice(5),
+      })),
+    [data.transactions, balanceAccount],
   );
 
   const display = (v: number) => (unit === "IRT" ? v / 10 : v);
+  const uLabel = unitLabel(unit);
 
   return (
     <div className="space-y-5 pb-6">
-      <PageHeader title="نمودارها" subtitle="خرج‌هایت را ببین" />
+      <PageHeader title="نمودارها" subtitle="گزارش مالی و روندها" />
 
       <div className="mx-4 flex items-center justify-between rounded-2xl border border-border bg-card px-2 py-1.5">
         <button
@@ -117,9 +157,32 @@ function ChartsPage() {
         </button>
       </div>
 
+      <div className="grid grid-cols-3 gap-2 px-4">
+        <div className="rounded-2xl border border-border bg-card p-3 text-center">
+          <div className="text-[10px] text-muted-foreground">خرج</div>
+          <div className="num mt-1 text-xs font-extrabold">{shortAmount(monthExpense, unit)}</div>
+        </div>
+        <div className="rounded-2xl border border-border bg-card p-3 text-center">
+          <div className="text-[10px] text-muted-foreground">واریز</div>
+          <div className="num mt-1 text-xs font-extrabold text-success">
+            {shortAmount(monthIncome, unit)}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-border bg-card p-3 text-center">
+          <div className="text-[10px] text-muted-foreground">تراز</div>
+          <div
+            className={`num mt-1 text-xs font-extrabold ${
+              monthNet >= 0 ? "text-success" : "text-destructive"
+            }`}
+          >
+            {monthNet >= 0 ? "+" : "−"} {shortAmount(Math.abs(monthNet), unit)}
+          </div>
+        </div>
+      </div>
+
       <section className="mx-4 space-y-3 rounded-2xl border border-border bg-card p-4">
         <h2 className="text-sm font-bold">سهم دسته‌ها از خرج</h2>
-        {totalExpense === 0 ? (
+        {monthExpense === 0 ? (
           <p className="py-6 text-center text-xs text-muted-foreground">
             این ماه خرجی ثبت نشده است.
           </p>
@@ -154,15 +217,15 @@ function ChartsPage() {
               </ResponsiveContainer>
             </div>
             <ul className="space-y-2">
-              {byCategory.slice(0, 5).map((c) => (
+              {byCategory.slice(0, 7).map((c) => (
                 <li key={c.id} className="flex items-center gap-2 text-xs">
                   <span
                     className="size-2.5 shrink-0 rounded-full"
                     style={{ backgroundColor: c.color }}
                   />
-                  <span className="flex-1">{c.name}</span>
+                  <span className="flex-1 truncate">{c.name}</span>
                   <span className="num text-muted-foreground">
-                    {toPersianDigits(Math.round((c.value / totalExpense) * 100))}٪
+                    {toPersianDigits(Math.round((c.value / monthExpense) * 100))}٪
                   </span>
                   <span className="num font-semibold">{shortAmount(c.value, unit)}</span>
                 </li>
@@ -172,19 +235,56 @@ function ChartsPage() {
         )}
       </section>
 
+      {budgetedCategories.length > 0 ? (
+        <section className="mx-4 space-y-3 rounded-2xl border border-border bg-card p-4">
+          <h2 className="text-sm font-bold">مصرف بودجه دسته‌ها</h2>
+          <ul className="space-y-3">
+            {budgetedCategories.map((c) => (
+              <li key={c.id} className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium">{c.name}</span>
+                  <span className={`num ${c.pct > 100 ? "font-bold text-destructive" : "text-muted-foreground"}`}>
+                    {shortAmount(c.spent, unit)} / {shortAmount(c.budget!, unit)} (
+                    {toPersianDigits(c.pct)}٪)
+                  </span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-secondary">
+                  <div
+                    className="h-full rounded-full transition-all"
+                    style={{
+                      width: `${Math.min(100, c.pct)}%`,
+                      backgroundColor: c.pct > 100 ? "var(--destructive)" : c.color,
+                    }}
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
       <section className="mx-4 space-y-3 rounded-2xl border border-border bg-card p-4">
         <h2 className="text-sm font-bold">مقایسه ۶ ماه اخیر</h2>
-        <div className="h-52">
+        <div className="h-56">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={monthly.map((m) => ({ ...m, e: display(m.expense), i: display(m.income) }))}>
+            <BarChart
+              data={monthly.map((m) => ({
+                ...m,
+                e: display(m.expense),
+                i: display(m.income),
+              }))}
+            >
               <XAxis
                 dataKey="label"
                 tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
                 axisLine={false}
                 tickLine={false}
               />
+              <YAxis hide />
               <Tooltip
-                formatter={(v: number) => toPersianDigits(Math.round(v).toLocaleString("en-US"))}
+                formatter={(v: number) =>
+                  `${toPersianDigits(Math.round(v).toLocaleString("en-US"))} ${uLabel}`
+                }
                 contentStyle={{
                   background: "var(--card)",
                   border: "1px solid var(--border)",
@@ -192,6 +292,7 @@ function ChartsPage() {
                   direction: "rtl",
                 }}
               />
+              <Legend wrapperStyle={{ fontSize: 11 }} />
               <Bar dataKey="e" name="خرج" fill="var(--chart-1)" radius={[6, 6, 0, 0]} />
               <Bar dataKey="i" name="واریز" fill="var(--chart-2)" radius={[6, 6, 0, 0]} />
             </BarChart>
@@ -199,31 +300,65 @@ function ChartsPage() {
         </div>
       </section>
 
-      {balanceTrend.length > 1 ? (
+      {accounts.length > 0 ? (
         <section className="mx-4 space-y-3 rounded-2xl border border-border bg-card p-4">
-          <h2 className="text-sm font-bold">روند مانده حساب</h2>
-          <div className="h-44">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={balanceTrend.map((b) => ({ ...b, v: display(b.balance) }))}>
-                <Tooltip
-                  formatter={(v: number) => toPersianDigits(Math.round(v).toLocaleString("en-US"))}
-                  contentStyle={{
-                    background: "var(--card)",
-                    border: "1px solid var(--border)",
-                    borderRadius: 12,
-                    direction: "rtl",
-                  }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="v"
-                  stroke="var(--chart-5)"
-                  strokeWidth={2}
-                  dot={false}
-                />
-              </LineChart>
-            </ResponsiveContainer>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold">روند مانده حساب</h2>
+            {accounts.length > 1 ? (
+              <Select value={balanceAccount} onValueChange={setBalanceAccount}>
+                <SelectTrigger className="h-8 w-36 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">همه حساب‌ها</SelectItem>
+                  {accounts.map((a) => (
+                    <SelectItem key={a.key} value={a.key}>
+                      {a.bankName}
+                      {a.account ? ` (${a.account.slice(-4)})` : ""}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : null}
           </div>
+          {balanceTrend.length > 1 ? (
+            <div className="h-48">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={balanceTrend.map((b) => ({ ...b, v: display(b.balance) }))}>
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fontSize: 10, fill: "var(--muted-foreground)" }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis hide domain={["auto", "auto"]} />
+                  <Tooltip
+                    formatter={(v: number) =>
+                      `${toPersianDigits(Math.round(v).toLocaleString("en-US"))} ${uLabel}`
+                    }
+                    contentStyle={{
+                      background: "var(--card)",
+                      border: "1px solid var(--border)",
+                      borderRadius: 12,
+                      direction: "rtl",
+                    }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="v"
+                    name="مانده"
+                    stroke="var(--chart-5)"
+                    strokeWidth={2.5}
+                    dot={{ r: 2 }}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <p className="py-4 text-center text-xs text-muted-foreground">
+              برای رسم نمودار روند، حداقل ۲ تراکنش دارای مانده حساب لازم است.
+            </p>
+          )}
         </section>
       ) : null}
     </div>

@@ -167,7 +167,7 @@ function learnCustomAmountRegex(samples: string[]): string | undefined {
  */
 export function learnBankPattern(
   rawSamples: string[],
-  options?: { senderHint?: string; unitHint?: "IRR" | "IRT" },
+  options?: { senderHint?: string | undefined; unitHint?: "IRR" | "IRT" | undefined },
 ): LearnedPatternResult {
   const samples = rawSamples.map((s) => s.trim()).filter(Boolean);
   const warnings: string[] = [];
